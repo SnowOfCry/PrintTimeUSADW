@@ -1,0 +1,152 @@
+version: 2
+
+# =============================================================================
+# _metrics.yml — governed business metrics (dbt Semantic Layer / MetricFlow).
+# -----------------------------------------------------------------------------
+# One definition per metric, consumed identically everywhere (dbt SL, `mf query`,
+# BI). Definitions REUSE the gold/bi documented rules (dw-spec-first), so nobody
+# re-derives revenue, margin or the refund split in a BI tool:
+#   - Revenue        = SUM(sales_amount)
+#   - Gross margin % = SUM(gross_profit)/SUM(sales_amount) × 100  (ratio, not avg)
+#   - Refunds        = negative payments where is_refund; split on is_refund, not sign
+# =============================================================================
+
+metrics:
+
+  # ─────────────────────────────── Sales ─────────────────────────────────────
+  - name: total_revenue
+    label: "Total Revenue"
+    description: "Revenue = SUM(sales_amount) over invoice lines."
+    type: simple
+    type_params:
+      measure: sales_amount_total
+
+  - name: total_sales_cost
+    label: "Total Cost of Goods"
+    description: "SUM(sales_cost)."
+    type: simple
+    type_params:
+      measure: sales_cost_total
+
+  - name: gross_profit
+    label: "Gross Profit"
+    description: "SUM(gross_profit) = revenue − cost."
+    type: simple
+    type_params:
+      measure: gross_profit_total
+
+  - name: units_sold
+    label: "Units Sold"
+    description: "SUM(sales_qty)."
+    type: simple
+    type_params:
+      measure: sales_qty_total
+
+  - name: order_count
+    label: "Orders (Invoices)"
+    description: "Distinct invoices contributing sales lines."
+    type: simple
+    type_params:
+      measure: invoice_count
+
+  - name: gross_margin
+    label: "Gross Margin"
+    description: "Gross profit ÷ revenue (fraction). Ratio on aggregates — never a row-level average."
+    type: ratio
+    type_params:
+      numerator: gross_profit
+      denominator: total_revenue
+
+  - name: gross_margin_pct
+    label: "Gross Margin %"
+    description: "Gross margin expressed as a percentage."
+    type: derived
+    type_params:
+      expr: gross_margin * 100
+      metrics:
+        - name: gross_margin
+
+  - name: average_order_value
+    label: "Average Order Value"
+    description: "Revenue per invoice (AOV)."
+    type: ratio
+    type_params:
+      numerator: total_revenue
+      denominator: order_count
+
+  # ────────────────────────────── Payments ───────────────────────────────────
+  - name: net_payments
+    label: "Net Payments"
+    description: "SUM(payment_amount). Refunds are negative, so this nets them automatically."
+    type: simple
+    type_params:
+      measure: payment_amount_total
+
+  - name: gross_payments
+    label: "Gross Payments"
+    description: "Payments excluding refunds (split on is_refund, not on sign)."
+    type: simple
+    type_params:
+      measure: payment_amount_total
+    filter: "{{ Dimension('payment__is_refund') }} = false"
+
+  - name: refund_amount
+    label: "Refunds"
+    description: "Refund payments only (negative by the stored convention)."
+    type: simple
+    type_params:
+      measure: payment_amount_total
+    filter: "{{ Dimension('payment__is_refund') }} = true"
+
+  - name: tax_collected
+    label: "Tax Collected"
+    description: "SUM(tax_amount)."
+    type: simple
+    type_params:
+      measure: tax_amount_total
+
+  - name: total_fees
+    label: "Total Fees"
+    description: "SUM(fee_amount)."
+    type: simple
+    type_params:
+      measure: fee_amount_total
+
+  # ──────────────────── Customer behavior (snapshot) ─────────────────────────
+  # Semi-additive: these read the LATEST snapshot in the queried window.
+  - name: customers_count
+    label: "Customers"
+    description: "Distinct customers in the latest snapshot."
+    type: simple
+    type_params:
+      measure: snapshot_customer_count
+
+  - name: active_customers
+    label: "Active Customers"
+    description: "Customers flagged active in the latest snapshot."
+    type: simple
+    type_params:
+      measure: snapshot_customer_count
+    filter: "{{ Dimension('customer_snapshot__is_active_customer') }} = true"
+
+  - name: total_lifetime_sales
+    label: "Total Lifetime Sales"
+    description: "SUM of per-customer lifetime sales at the latest snapshot."
+    type: simple
+    type_params:
+      measure: lifetime_sales_amount_latest
+
+  - name: total_open_ar
+    label: "Open Invoice Total (AR)"
+    description: "SUM of open invoice balances at the latest snapshot."
+    type: simple
+    type_params:
+      measure: open_invoice_total_latest
+
+  - name: average_lifetime_value
+    label: "Average Lifetime Value (LTV)"
+    description: "Lifetime sales ÷ customers at the latest snapshot."
+    type: ratio
+    type_params:
+      numerator: total_lifetime_sales
+      denominator: customers_count

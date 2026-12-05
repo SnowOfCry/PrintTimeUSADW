@@ -30,6 +30,7 @@ PrintTimeUSA Data Warehouse. Each ADR captures one significant decision — its 
 | [018](018-disaster-recovery-and-backup.md) | Disaster recovery — tested logical backup/restore, backed by medallion reproducibility (closes audit HIGH-5) | Accepted | Erick Palma |
 | [019](019-least-privilege-database-roles.md) | Least-privilege database roles (RBAC) — split the superuser into pt_ingestion / pt_dbt / pt_bi_reader (implements ADR-013 §3, closes audit HIGH-6) | Accepted | Erick Palma |
 | [020](020-external-fred-macro-source.md) | External macroeconomic source (FRED API) — first API source; CPI/PPI for real-terms revenue + input-cost analysis | Accepted | Erick Palma |
+| [021](021-semantic-layer-metricflow.md) | Governed metrics in the dbt Semantic Layer (MetricFlow), separate from the BI serving layer | Accepted | Erick Palma |
 
 ## Reading order
 
@@ -37,7 +38,7 @@ PrintTimeUSA Data Warehouse. Each ADR captures one significant decision — its 
 - **Per layer:** 004 (bronze) → 005–006 (silver) → 007 (gold) → 008 (audit/control)
 - **Gold modeling details:** 009 (lean facts) · 010 (date views) · 011 (Not Provided members) · 015 (SCD2 dbt implementation)
 - **Orchestration:** 016 (how Airflow runs dbt)
-- **BI / serving:** 017 (Power BI on a gold serving layer; Tableau to follow)
+- **BI / serving:** 017 (Power BI on a gold serving layer; Tableau to follow) · 021 (governed metrics in the dbt Semantic Layer / MetricFlow)
 - **Operations / DR:** 018 (backup, restore, and reproducibility) · 019 (least-privilege roles / RBAC)
 - **Cross-cutting:** 012 (data quality) · 013 (governance/PII) · 014 (customer_county gap)
 

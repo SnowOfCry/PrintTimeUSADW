@@ -1,0 +1,10 @@
+-- =============================================================================
+-- 02_stages_formats_raw_snowpipe.sql  —  STUB (Step 2 of the Snowflake migration)
+-- File-based ingestion into the RAW (bronze) layer.
+-- TO FILL (Step 2):
+--   - file formats: CSV, Parquet, JSON
+--   - a stage (internal; external on S3/Azure for Snowpipe)
+--   - RAW tables ported from sql/bronze/002_create_bronze_tables.sql (oltp_*, ref_*),
+--     with a VARIANT column where bronze keeps raw payloads (bronze_raw_payload_jsonb)
+--   - COPY INTO for structured files; Snowpipe for continuous auto-ingest
+-- =============================================================================

@@ -1,0 +1,8 @@
+-- =============================================================================
+-- 03_api_external_access_task.sql  —  STUB (Step 3 of the Snowflake migration)
+-- Native API extraction inside Snowflake (optional source alongside the OLTP DB).
+-- TO FILL (Step 3):
+--   - network rule + secret + external access integration for the API host
+--   - Python stored procedure (requests) that lands JSON in a RAW VARIANT table
+--   - Task (cron) to run it; Task graph to chain load -> dbt build
+-- =============================================================================

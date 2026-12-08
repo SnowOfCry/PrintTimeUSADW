@@ -1,0 +1,10 @@
+-- =============================================================================
+-- 01_setup_rbac_masking.sql  —  STUB (Step 1 of the Snowflake migration)
+-- Warehouse, database, medallion schemas, least-privilege RBAC roles, and
+-- PII/FERPA-style dynamic masking. Parallels docker/postgres/init + ADR-013/019.
+-- TO FILL (Step 1):
+--   - create warehouse / database / schemas (bronze, silver, gold, audit)
+--   - roles: pt_ingestion (write bronze), pt_dbt (own silver/gold), pt_bi_reader (read gold)
+--     — mirror ADR-019 (least-privilege roles), expressed as Snowflake RBAC
+--   - masking policy for PII (email/phone) per ADR-013
+-- =============================================================================

@@ -16,6 +16,20 @@ Demonstrate the same medallion warehouse — bronze → silver → gold, SCD2, d
 semantic layer — on Snowflake, with Snowflake-native EL. Keep the architecture, docs,
 ADRs, and dbt logic; change only the engine and the load path.
 
+## Layer naming — medallion ↔ dbt STG / INT / MART
+
+Same architecture, two vocabularies. A Snowflake/dbt audience (e.g. the UC Merced
+"STG / INT / MART" wording) maps 1:1 to this project's medallion layers:
+
+| dbt term | This project | What happens there |
+|---|---|---|
+| **STG** (staging) | bronze → silver clean step | clean, recast, standardize — one model per source, no business logic |
+| **INT** (intermediate) | silver (joins/logic) | joins + business logic (SCD2 prep, derived flags) — not exposed to BI |
+| **MART** | gold | Kimball `dim_*` / `fact_*` + the semantic layer, business-facing |
+
+RAW = bronze (the landing layer). The folders keep the medallion names; this table is the
+translation for anyone who speaks STG/INT/MART.
+
 ## What is REUSED as-is (not re-created)
 
 | Asset | Where | Reused how |

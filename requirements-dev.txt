@@ -21,8 +21,11 @@ mypy==1.11.2
 dbt-core==1.8.7
 dbt-postgres==1.8.2
 # dbt Semantic Layer / MetricFlow (ADR-021) — governed metrics over the gold star.
-# Validate with `dbt parse` + `mf validate-configs`; query with `mf query`.
-dbt-metricflow~=0.6.0
+# dbt-core itself parses & validates the semantic layer (`dbt parse`), so no extra dependency
+# is pinned here (and dbt-metricflow must co-resolve with the pinned dbt-core, which is fragile).
+# To run the MetricFlow CLI locally (`mf query`, `mf validate-configs`), install it on its own,
+# matching the dbt-core 1.8 line, ideally in a separate venv:
+#     pip install "dbt-metricflow==0.7.1"
 
 # Type stubs
 pandas-stubs==2.2.3.241009

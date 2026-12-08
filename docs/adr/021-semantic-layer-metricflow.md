@@ -48,7 +48,7 @@ Key modeling choices, all spec-driven:
 
 **Negative / accepted costs**
 
-- New dependency: `dbt-metricflow` (added to `requirements-dev.txt` and the dbt image). Validation runs via `dbt parse` + `mf validate-configs`; metric queries via `mf query`.
+- No new hard dependency: dbt-core parses and validates the semantic layer via `dbt parse` (what CI runs). The MetricFlow CLI (`mf query`, `mf validate-configs`) is an **optional local install** pinned to the dbt-core 1.8 line (`dbt-metricflow==0.7.1`) — kept out of the core requirements because it must co-resolve with the pinned dbt-core, which is fragile (the 1.7-line `0.6.x` conflicts with `dbt-core==1.8.7`).
 - The `make_date(date_key)` expression is the one dialect-sensitive spot; it is written to work on both current targets and guarded for the `-1` member, but a third adapter would need it re-checked.
 - Role-playing dates are modeled for the **primary** role only (sales order date, payment date, snapshot date). Secondary roles (`first_order_date`, `last_order_date`) are left to a future enhancement, since MetricFlow needs a separate dimension alias per role.
 

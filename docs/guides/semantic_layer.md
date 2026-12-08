@@ -19,11 +19,14 @@ Files:
 
 ## Install
 
-MetricFlow is a Python dependency (not a dbt package):
+The semantic layer is parsed and **validated by dbt-core itself** — `dbt parse` builds the
+semantic manifest and checks the models and metrics, so nothing extra is needed to validate it
+(this is what CI runs). To *query* the layer with the MetricFlow CLI, install `dbt-metricflow`
+separately, matching the dbt-core 1.8 line (keep it in its own venv so it never has to
+co-resolve with — and break — the pinned dbt stack):
 
 ```bash
-pip install -r requirements-dev.txt     # adds dbt-metricflow~=0.6.0
-# or in the dbt container, it is already in docker/dbt/requirements.txt
+pip install "dbt-metricflow==0.7.1"   # 0.7.x targets dbt-core 1.8 (0.6.x is 1.7, 0.8.x is 1.9)
 ```
 
 ## Validate

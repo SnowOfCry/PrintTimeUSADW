@@ -1,0 +1,361 @@
+version: 2
+
+# =============================================================================
+# _semantic_models.yml — dbt Semantic Layer (MetricFlow) over the gold star.
+# -----------------------------------------------------------------------------
+# WHAT THIS IS (and is not):
+#   This is the governed, tool-AGNOSTIC semantic layer (ADR-021). It declares
+#   entities (join keys), dimensions (group-bys) and measures (aggregatable
+#   numbers) over the gold star, so metrics are defined ONCE in MetricFlow and
+#   consumed identically by the dbt Semantic Layer, `mf query`, and BI tools.
+#   It is distinct from the gold/bi/ serving layer (ADR-017), which is the
+#   Power-BI-specific physical model (DAX + PBI relationships).
+#
+# SPEC-FIRST (dw-spec-first): measures and definitions bind to the gold DDL
+#   (sql/gold/002_create_gold_tables.sql) and REUSE the already-documented
+#   business rules — never re-derive them:
+#     - Revenue              = SUM(sales_amount)                (bi_revenue_real)
+#     - Gross profit         = SUM(gross_profit)               (gold DDL: derived)
+#     - Gross margin %       = SUM(gross_profit)/SUM(sales_amount)  — a RATIO on
+#                              aggregates, never a row-level average (bi_fact_sales)
+#     - Refunds are stored NEGATIVE and carry parent_payment_key; SUM(payment_amount)
+#       nets them; split gross vs refund on is_refund, NEVER on the sign (bi_fact_payments, backlog #5)
+#
+# TIME:
+#   Gold facts store the date as the smart integer date_key (YYYYMMDD), so each
+#   fact derives a real DATE for MetricFlow's agg_time_dimension via make_date()
+#   (valid in both Postgres `dev` and Databricks `databricks` targets). The
+#   `date_key > 0` guard maps the -1 "Not Provided" member (ADR-011) to NULL
+#   rather than an illegal date.
+#
+# JOINS: facts carry the version-specific surrogate <entity>_key, so joining a
+#   fact to an SCD2 dimension on that key already yields the as-of version — no
+#   is_current filter belongs here (that would break historical correctness).
+# =============================================================================
+
+semantic_models:
+
+  # ───────────────────────── FACT: retail sales ──────────────────────────────
+  - name: retail_sales
+    description: "Retail sales fact. Grain: one invoice line. Revenue, cost, margin and units."
+    model: ref('fact_retail_sales')
+    defaults:
+      agg_time_dimension: order_date
+    entities:
+      - name: sales_line            # primary key (grain)
+        type: primary
+        expr: sales_line_key
+      - name: date                  # → dim_date
+        type: foreign
+        expr: date_key
+      - name: customer              # → dim_customer
+        type: foreign
+        expr: customer_key
+      - name: product               # → dim_product
+        type: foreign
+        expr: product_key
+      - name: store                 # → dim_store
+        type: foreign
+        expr: store_key
+      - name: cashier               # → dim_cashier
+        type: foreign
+        expr: cashier_key
+      - name: invoice               # → dim_invoice
+        type: foreign
+        expr: invoice_key
+    dimensions:
+      - name: order_date
+        type: time
+        type_params:
+          time_granularity: day
+        expr: "case when date_key > 0 then make_date(cast(date_key / 10000 as integer), cast(mod(date_key / 100, 100) as integer), cast(mod(date_key, 100) as integer)) end"
+      - name: invoice_number        # degenerate dimension (carried on the fact)
+        type: categorical
+    measures:
+      - name: sales_amount_total
+        description: "Revenue (SUM of line sales_amount)."
+        agg: sum
+        expr: sales_amount
+      - name: sales_cost_total
+        description: "Cost of goods (SUM of line sales_cost)."
+        agg: sum
+        expr: sales_cost
+      - name: gross_profit_total
+        description: "Gross profit (SUM of line gross_profit = sales_amount - sales_cost)."
+        agg: sum
+        expr: gross_profit
+      - name: sales_qty_total
+        description: "Units sold."
+        agg: sum
+        expr: sales_qty
+      - name: invoice_count
+        description: "Distinct invoices (orders) — grain-safe via count_distinct of invoice_key."
+        agg: count_distinct
+        expr: invoice_key
+
+  # ─────────────────────────── FACT: payments ────────────────────────────────
+  - name: payments
+    description: "Payments fact. Grain: one payment. Refunds are negative (parent_payment_key set)."
+    model: ref('fact_payments')
+    defaults:
+      agg_time_dimension: payment_date
+    entities:
+      - name: payment               # primary key (grain)
+        type: primary
+        expr: payment_key
+      - name: date                  # → dim_date
+        type: foreign
+        expr: date_key
+      - name: customer              # → dim_customer
+        type: foreign
+        expr: customer_key
+      - name: invoice               # → dim_invoice
+        type: foreign
+        expr: invoice_key
+      - name: payment_method        # → dim_payment_method
+        type: foreign
+        expr: payment_method_key
+      - name: payment_type          # → dim_payment_type
+        type: foreign
+        expr: payment_type_key
+      - name: store                 # → dim_store
+        type: foreign
+        expr: store_key
+      - name: cashier               # → dim_cashier
+        type: foreign
+        expr: cashier_key
+    dimensions:
+      - name: payment_date
+        type: time
+        type_params:
+          time_granularity: day
+        expr: "case when date_key > 0 then make_date(cast(date_key / 10000 as integer), cast(mod(date_key / 100, 100) as integer), cast(mod(date_key, 100) as integer)) end"
+      - name: is_refund             # deterministic refund split — NEVER split on sign
+        type: categorical
+        expr: "(parent_payment_key is not null)"
+      - name: payment_kind
+        type: categorical
+        expr: "case when parent_payment_key is not null then 'Refund' else 'Payment' end"
+    measures:
+      - name: payment_amount_total
+        description: "Net cash movement (SUM of payment_amount; refunds already negative, so this nets them)."
+        agg: sum
+        expr: payment_amount
+      - name: tax_amount_total
+        agg: sum
+        expr: tax_amount
+      - name: fee_amount_total
+        agg: sum
+        expr: fee_amount
+      - name: net_amount_total
+        agg: sum
+        expr: net_amount
+
+  # ─────────────────── FACT: customer behavior snapshot ───────────────────────
+  # Periodic snapshot → SEMI-ADDITIVE: values may be summed ACROSS customers at a
+  # snapshot date, but NOT across snapshot dates. non_additive_dimension pins each
+  # measure to the latest snapshot in the queried window (window_choice: max).
+  - name: customer_behavior_snapshot
+    description: "Customer behavior periodic snapshot. Grain: one customer per snapshot date. Semi-additive."
+    model: ref('fact_customer_behavior_snapshot')
+    defaults:
+      agg_time_dimension: snapshot_date
+    entities:
+      - name: customer_snapshot     # primary key (grain)
+        type: primary
+        expr: snapshot_key
+      - name: customer              # → dim_customer
+        type: foreign
+        expr: customer_key
+      - name: date                  # → dim_date (snapshot date role)
+        type: foreign
+        expr: snapshot_date_key
+    dimensions:
+      - name: snapshot_date
+        type: time
+        type_params:
+          time_granularity: day
+        expr: "case when snapshot_date_key > 0 then make_date(cast(snapshot_date_key / 10000 as integer), cast(mod(snapshot_date_key / 100, 100) as integer), cast(mod(snapshot_date_key, 100) as integer)) end"
+      - name: customer_status
+        type: categorical
+      - name: is_active_customer
+        type: categorical
+    measures:
+      - name: lifetime_sales_amount_latest
+        description: "Lifetime sales per customer at the latest snapshot in window (semi-additive)."
+        agg: sum
+        expr: lifetime_sales_amount
+        non_additive_dimension:
+          name: snapshot_date
+          window_choice: max
+      - name: lifetime_order_count_latest
+        agg: sum
+        expr: lifetime_order_count
+        non_additive_dimension:
+          name: snapshot_date
+          window_choice: max
+      - name: open_invoice_total_latest
+        description: "Open AR per customer at the latest snapshot in window (semi-additive)."
+        agg: sum
+        expr: open_invoice_total
+        non_additive_dimension:
+          name: snapshot_date
+          window_choice: max
+      - name: snapshot_customer_count
+        description: "Distinct customers present in the latest snapshot."
+        agg: count_distinct
+        expr: customer_key
+        non_additive_dimension:
+          name: snapshot_date
+          window_choice: max
+
+  # ════════════════════════════ DIMENSIONS ═══════════════════════════════════
+  # Dimensions expose descriptive group-by attributes and their primary entity.
+  # dim_date owns the conformed calendar; it also carries a real DATE column, so
+  # it provides a native time dimension for direct date group-bys.
+
+  - name: dim_date
+    description: "Conformed calendar dimension (one row per date; date_key = YYYYMMDD)."
+    model: ref('dim_date')
+    entities:
+      - name: date
+        type: primary
+        expr: date_key
+    dimensions:
+      - name: calendar_date
+        type: time
+        type_params:
+          time_granularity: day
+        expr: date
+      - name: calendar_year
+        type: categorical
+      - name: calendar_quarter
+        type: categorical
+      - name: calendar_month_name
+        type: categorical
+      - name: calendar_year_month
+        type: categorical
+      - name: day_of_week
+        type: categorical
+      - name: weekday_indicator
+        type: categorical
+      - name: holiday_indicator
+        type: categorical
+
+  - name: dim_customer
+    description: "Customer dimension (SCD2). Join on customer_key gives the as-of version."
+    model: ref('dim_customer')
+    entities:
+      - name: customer
+        type: primary
+        expr: customer_key
+    dimensions:
+      - name: customer_name
+        type: categorical
+      - name: customer_city
+        type: categorical
+      - name: customer_state
+        type: categorical
+      - name: customer_city_state
+        type: categorical
+      - name: customer_county
+        type: categorical
+
+  - name: dim_product
+    description: "Product dimension (SCD2)."
+    model: ref('dim_product')
+    entities:
+      - name: product
+        type: primary
+        expr: product_key
+    dimensions:
+      - name: product_description
+        type: categorical
+      - name: brand_description
+        type: categorical
+      - name: category_description
+        type: categorical
+      - name: department_description
+        type: categorical
+      - name: local_made_indicator
+        type: categorical
+
+  - name: dim_store
+    description: "Store/location dimension (SCD2)."
+    model: ref('dim_store')
+    entities:
+      - name: store
+        type: primary
+        expr: store_key
+    dimensions:
+      - name: store_name
+        type: categorical
+      - name: store_city
+        type: categorical
+      - name: store_state
+        type: categorical
+      - name: store_region
+        type: categorical
+      - name: store_type
+        type: categorical
+
+  - name: dim_cashier
+    description: "Cashier/sales-rep dimension (SCD2)."
+    model: ref('dim_cashier')
+    entities:
+      - name: cashier
+        type: primary
+        expr: cashier_key
+    dimensions:
+      - name: cashier_full_name
+        type: categorical
+      - name: cashier_store_name
+        type: categorical
+        expr: store_name
+      - name: cashier_is_active
+        type: categorical
+        expr: is_active
+
+  - name: dim_invoice
+    description: "Invoice dimension (SCD2). Header-grain attributes for the sales/payments facts."
+    model: ref('dim_invoice')
+    entities:
+      - name: invoice
+        type: primary
+        expr: invoice_key
+    dimensions:
+      - name: invoice_status
+        type: categorical
+      - name: po_number
+        type: categorical
+      - name: invoice_date
+        type: time
+        type_params:
+          time_granularity: day
+        expr: invoice_date
+
+  - name: dim_payment_method
+    description: "Payment method dimension (SCD2)."
+    model: ref('dim_payment_method')
+    entities:
+      - name: payment_method
+        type: primary
+        expr: payment_method_key
+    dimensions:
+      - name: method_name
+        type: categorical
+      - name: method_type
+        type: categorical
+
+  - name: dim_payment_type
+    description: "Payment type dimension (static Type-1 lookup)."
+    model: ref('dim_payment_type')
+    entities:
+      - name: payment_type
+        type: primary
+        expr: payment_type_key
+    dimensions:
+      - name: type_name
+        type: categorical
+      - name: type_code
+        type: categorical
